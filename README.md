@@ -11,7 +11,7 @@ has the most room for the work, reads what they report about their own limits, a
 - macOS and its system Python (`/usr/bin/python3`, 3.9).
 - Claude Code (`claude`) for Claude logins, the Codex CLI (`codex`) for ChatGPT logins. Either works alone.
 - git, and ssh if a second machine joins.
-- Optional: `claude-abl` for the gateway (below), and the Swift toolchain for the menu bar app.
+- Optional: `claude-abl` for the gateway and `agy` for Antigravity (both below), and the Swift toolchain for the menu bar app.
 
 ## Set it up
 
@@ -51,13 +51,14 @@ is live and when it expires.
     cca claude [--class C] [--account A]         # an interactive session on the picker's account
     cca pick --class C                           # where a launch would go, and why
 
-The class picks the provider and rule 26 picks the model, or a launch names one: `--model sol|astra|opus|fable|opus48|abl`.
+The class picks the provider and rule 26 picks the model, or a launch names one: `--model sol|astra|opus|fable|opus48|abl`
+(or an Antigravity name, below).
 `--worktree NAME` gives a lane its own git worktree. A captain runs its lanes in the background and reads their reports.
 
 Every launch skips permission prompts (`--dangerously-skip-permissions`, and the Codex equivalent). That is rule 9.
 Use it only where that is acceptable.
 
-## The three providers
+## The four providers
 
 - **Claude**: Claude Code, one profile per login. Captains run on Fable; a lane runs on Fable or Opus by rule 26.
 - **Codex**: the Codex CLI, one `CODEX_HOME` per login. Code lanes go there first while its week has room (rule 7), and
@@ -66,6 +67,13 @@ Use it only where that is acceptable.
   (https://github.com/Calgooon/claude-abl), found on `PATH` or at `~/.local/bin/claude-abl`. Prepaid credits, no pool
   account, text only. `--hazard` sends a lane to the `hazard_model` setting; it writes its output to a file and reports
   a verdict and a path (rule 18).
+- **Antigravity**: `--model neon|carbon|hydrogen` runs a lane on Gemini 4 through `agy`, Google's CLI, and
+  `--model agy-opus|agy-sonnet` on the Claude models of the same Google plan, which draw on a bucket of their own.
+  It is the one Google login the machine has: no pool account, no rotation, and no class goes there, so a lane names
+  it (rule 27). `--effort` sets the level (`agy_effort` when none is named: high). `cca status` shows both buckets,
+  5-hour and week, from `agy usage`, which spends nothing. A lane there can make an image with agy's `generate_image`
+  tool: name the path to save it at. Install: `curl -fsSL https://antigravity.google/cli/install.sh | bash`, then
+  `agy` once to sign in.
 
 ## More than one machine
 

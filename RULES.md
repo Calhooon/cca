@@ -165,3 +165,10 @@ he reserved for himself.
     named model, whatever its class (the owner again that day: lanes on the accounts that reset soonest,
     Fable where it expires within 24 hours). Before, review, design, proof, plan and lens lanes
     defaulted to Fable on any account, and a Fable 5.2 lane costs about half a point.
+
+27. Antigravity (`agy`, Google's CLI) is one Google login on the Studio, never a pool account, and no
+    class goes there: a lane reaches it only when John names it, as with the gateway (his word,
+    2026-12-02: "one google account", "only call it when I declare it"). `--model neon|carbon|hydrogen`
+    is Gemini 4; `--model agy-opus|agy-sonnet` is the Claude of the Google plan, a bucket of its own.
+    What is left is `agy usage`, read when one of its lanes ends and by `cca status`. At a wall the
+    lane ends: there is nowhere to move.

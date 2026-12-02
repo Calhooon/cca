@@ -29,9 +29,13 @@ CODEX_SOL, CODEX_ASTRA = "gpt-6.1-sol", "gpt-6-astra"
 OPUS48 = "claude-opus-4-8"
 NO_MAX = ("claude-fable-5-2",)       # the owner's word, 2026-11-09: "Max sucks for Fable 5.2, it should never be used"
 ABL, ABL_VISION = "abliterated-model-large-v2", "abliterated-model"
+AGY_NEON, AGY_OPUS, AGY_SONNET = "gemini-4-neon", "agy/claude-opus-5-5", "agy/claude-sonnet-5-5"     # agy/ keeps the Google plan's Claude apart from OPUS and SONNET
 ALIASES = {"fable": FABLE, "opus": OPUS, "sonnet": SONNET, "opus48": OPUS48, "sol": CODEX_SOL, "astra": CODEX_ASTRA, "codex": CODEX_SOL,
-           "abl": ABL, "abl-vision": ABL_VISION}
+           "abl": ABL, "abl-vision": ABL_VISION,
+           "neon": AGY_NEON, "carbon": "gemini-4-carbon", "hydrogen": "gemini-4-hydrogen", "agy": AGY_NEON, "agy-opus": AGY_OPUS, "agy-sonnet": AGY_SONNET}
 ABL_ACCOUNT = "abliteration.ai"          # the gateway: prepaid credits, no pool account, no readings (their dashboard has the spend)
+AGY_ACCOUNT = "antigravity"              # Google's agy CLI: the one Google login this machine has, no pool account; a lane reaches it by name only (rule 27)
+AGY_LEVEL = re.compile(r"-(low|medium|high|xhigh)$")
 ABL_RATES = {ABL_VISION: (1.00, 0.10, 3.00), "abliterated-model-large": (3.00, 0.30, 5.00), ABL: (3.00, 0.30, 5.00)}   # $ per 1M: in, cached in, out (their page, 2026-10-05)
 
 
@@ -50,7 +54,7 @@ HERE = os.path.dirname(os.path.realpath(__file__))
 REPO = os.path.dirname(HERE)
 WORKSPACE = os.path.expanduser(os.environ.get("CCA_WORKSPACE") or "") or os.path.dirname(REPO)      # the folder this repo sits in: its sibling repos, and the shared targets folder
 PEER_CCA = os.path.join(HERE, "cca").replace(HOME, "~", 1) if HERE.startswith(HOME + os.sep) else os.path.join(HERE, "cca")      # this file as a peer's shell reads it: the same place under its own home
-DEFAULT_SETTINGS = {"gate_timeout": 1800, "codex_model": "gpt-6.1-sol", "codex_effort": "max", "codex_service_tier": "ultrafast", "codex_week_floor": 1.0, "captain_min_fable": 15.0, "captain_effort": "xhigh", "code_split": 0.5, "hazard_model": "abl",
+DEFAULT_SETTINGS = {"gate_timeout": 1800, "codex_model": "gpt-6.1-sol", "codex_effort": "max", "codex_service_tier": "ultrafast", "codex_week_floor": 1.0, "captain_min_fable": 15.0, "captain_effort": "xhigh", "code_split": 0.5, "hazard_model": "abl", "agy_effort": "high",
                     "margin_five": 10.0, "margin_week": 3.0, "margin_fable": 2.0, "stale_hours": 6.0, "read_age_launch": 600, "read_age_captain": 1800,
                     "peer_cca": PEER_CCA, "disk_floor_gb": 20, "lanes_floor_gb": 100,
                     "fleet_lock_hosts": ["box"], "fleet_lock_check": "~/.cca/fleet-lock.mjs"}
@@ -164,6 +168,14 @@ def is_abl_model(m):
 
 def abl_bin():
     return shutil.which("claude-abl") or os.path.join(HOME, ".local/bin/claude-abl")
+
+
+def is_agy_model(m):
+    return (m or "").lower().startswith(("gemini-", "agy/"))
+
+
+def agy_bin():
+    return shutil.which("agy") or os.path.join(HOME, ".local/bin/agy")
 
 
 # ----------------------------------------------------------------------------- the roster
@@ -856,6 +868,11 @@ def pick(roster, job_class=None, model=None, provider=None, hours=1.0, host=None
     if provider == "abl" or is_abl_model(model):
         return {"account": ABL_ACCOUNT, "provider": "abl", "model": model if is_abl_model(model) else ABL,
                 "why": "the abliteration.ai gateway (prepaid credits, no pool account, text only)", "ranked": []}
+    if provider == "agy" or is_agy_model(model):
+        if AGY_ACCOUNT in exclude:
+            return {"error": "antigravity is at its limit, and it is one login: nowhere to move (%s)" % agy_left_text(read_json(sample_path(AGY_ACCOUNT)) or {}, t)}
+        return {"account": AGY_ACCOUNT, "provider": "agy", "model": model if is_agy_model(model) else AGY_NEON,
+                "why": "the Google login on this machine (agy: no pool account, reached by name only, rule 27)", "ranked": []}
     if not provider:
         if model:
             provider = "codex" if is_codex_model(model) else "claude"
@@ -1130,6 +1147,11 @@ def cmd_status(args):
             print("\n%s: " % head + "; ".join(
                 "%s %s%.0f%% of the week%s in %s" % (r["id"], "≈" if r["assumed"] else "", r["week"]["left"],
                                                      (" (Fable %.0f pts)" % r["fable_pts"]) if r.get("fable_pts") else "", fmt_dur(r["week"]["resets_in"])) for r in some))
+    if os.path.exists(agy_bin()):           # the Google login has no roster row (rule 27): its own line, read when the figure in hand is past the launch age
+        s = read_json(sample_path(AGY_ACCOUNT)) or {}
+        if t - (s.get("at") or 0) > roster["settings"]["read_age_launch"]:
+            s = agy_read() or s
+        print("\nantigravity (agy; by name only: --model neon|carbon|hydrogen|agy-opus|agy-sonnet): " + agy_left_text(s, t))
     print("")
     for d in disks:
         print("disk " + fmt_disk(d))
@@ -1404,6 +1426,102 @@ def run_abl_lane(roster, model, prompt, cwd, run_id, session_id, log, effort=Non
     return outcome, result or ("claude-abl exited %s" % child.returncode)
 
 
+def agy_cmd(model, effort=None, conversation=None):
+    """The agy launch line. The brief goes on stdin as one stream-json line, never on argv. The model is the family
+    (gemini-4-neon, claude-opus-5-5) and its level rides --effort; a name that already ends in its level goes as it is.
+    agy refuses a level the family does not have and lists what it has. --conversation continues one."""
+    name = model.split("/", 1)[-1]
+    cmd = [agy_bin(), "--input-format", "stream-json", "--output-format", "stream-json", "--dangerously-skip-permissions", "--model", name]
+    if effort and not AGY_LEVEL.search(name):
+        cmd += ["--effort", effort]
+    if conversation:
+        cmd += ["--conversation", conversation]
+    return cmd
+
+
+def agy_windows(groups):
+    """The buckets of `agy usage --json` as sample windows: five and week for the Gemini group, 3p_five and 3p_week for
+    the Claude and GPT group. A window that has not started has no reset (agy prints 1970 for it)."""
+    out = {}
+    for g in groups or []:
+        for b in g.get("buckets") or []:
+            fam, _, win = (b.get("id") or "").rpartition("-")
+            k = {"5h": "five", "weekly": "week"}.get(win)
+            if k and b.get("remaining_fraction") is not None:
+                at = parse_iso(b.get("reset_time"))
+                out[k if fam == "gemini" else fam + "_" + k] = {"used": 100.0 * (1 - float(b["remaining_fraction"])), "resets_at": at if at and at > 86400 else None}
+    return out
+
+
+def agy_read(timeout=30):
+    """What the Google login has left by the CLI's own count (`agy usage --json`: no model call, no token), into the
+    antigravity sample. Returns the sample, or None when agy is not here or did not answer."""
+    try:
+        r = subprocess.run([agy_bin(), "usage", "--json"], capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL)
+        windows = agy_windows(json.loads(r.stdout)["command"]["data"]["groups"])
+    except Exception:
+        return None
+    return sample_update(AGY_ACCOUNT, windows, "agy usage") if windows else None
+
+
+def agy_left_text(s, t=None):
+    """The antigravity sample in one line: each bucket's 5-hour window and week, what is left and when it resets, and the reading's age."""
+    t = t or now()
+    if not s.get("at"):
+        return "no reading yet"
+    def cell(k):
+        w = s.get(k)
+        if not w:
+            return "-"
+        if w.get("resets_at") and w["resets_at"] <= t:
+            return "≈100%"                       # past its reset: full by definition, and marked assumed
+        return "%.0f%%%s" % (100.0 - w["used"], (" ↻" + fmt_dur(w["resets_at"] - t)) if w.get("resets_at") else "")
+    return "Gemini 5h %s, week %s; Claude 5h %s, week %s; read %s ago" % (cell("five"), cell("week"), cell("3p_five"), cell("3p_week"), fmt_dur(t - s["at"]))
+
+
+def run_agy_lane(roster, model, prompt, cwd, meta, meta_path, log, effort=None, conversation=None):
+    """A lane on agy, Google's Antigravity CLI, on the one Google login this machine has. The conversation id goes into
+    the lane's record as soon as agy names it (a lost lane resumes by it); what the login has left is read when the lane
+    ends. A failed lane whose bucket then reads empty is a wall, and with one login the picker ends the lane there."""
+    if not os.path.exists(agy_bin()):
+        return "spawn-failed", "agy not found (curl -fsSL https://antigravity.google/cli/install.sh | bash, then `agy` once to sign in)"
+    run_id = meta["id"]
+    cmd = agy_cmd(model, effort or roster["settings"].get("agy_effort") or DEFAULT_SETTINGS["agy_effort"], conversation)
+    env = cargo_env(dict(os.environ, CCA_KIND="lane", CCA_ACCOUNT=AGY_ACCOUNT, CCA_RUN=run_id), cwd, os.environ.get("CCA_PROJECT"))
+    try:
+        with stdin_of(json.dumps({"event": "user", "message": {"content": prompt}}) + "\n") as f:
+            child = LANE["child"] = subprocess.Popen(cmd, stdin=f, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, cwd=cwd, env=env, text=True, start_new_session=True)
+    except Exception as e:
+        return "spawn-failed", str(e)
+    lease_write(AGY_ACCOUNT, run_id, {"pid": child.pid, "kind": "lane", "run": run_id, "model": model, "cwd": cwd, "host": this_host(roster)})
+    result, outcome, said = "", "error", ""
+    with open(log, "a", encoding="utf-8") as lf:
+        for line in child.stdout:
+            lf.write(line)
+            try:
+                e = json.loads(line)
+                r = e.get("result") or {}
+            except Exception:
+                said = (said + line)[-2000:]     # what agy said outside its stream (a refused model, a sign-in it needs)
+                continue
+            cid = e.get("conversation_id") or r.get("conversation_id")
+            if cid and meta.get("conversation") != cid:
+                meta["conversation"] = cid
+                write_json(meta_path, meta)
+            if e.get("event") == "result":
+                result = r.get("response") or r.get("error") or ""
+                outcome = "done" if r.get("status") == "SUCCESS" else "error"
+                meta["usage"] = r.get("usage") or {}
+    child.wait()
+    lease_drop(AGY_ACCOUNT, run_id)
+    s = agy_read() or {}
+    meta["left"] = agy_left_text(s) if s else None
+    bucket = "3p_" if model.startswith("agy/") else ""
+    if outcome != "done" and any(((s.get(bucket + k) or {}).get("used") or 0) >= 99.5 for k in ("five", "week")):
+        return "wall", result or said.strip()
+    return outcome, result or said.strip() or ("agy exited %s" % child.returncode)
+
+
 def codex_exec_cmd(roster, model, effort, tier, last, cwd):
     """The codex exec line of a lane: the model, the reasoning effort, and the SERVICE TIER (the owner's
     2026-10-14 word: "codex literally has a 'very fast' it called 'ultra fast'"), passed explicitly so a lane runs
@@ -1617,6 +1735,8 @@ def choose_host(roster, root, job_class, worktree, model=None, provider=None):
     me = this_host(roster)
     if provider == "abl" or is_abl_model(model):
         return None, "the gateway runs here"
+    if provider == "agy" or is_agy_model(model_id(model)):
+        return None, "the Google login is on this machine"
     if job_class not in REPORT_ONLY and not worktree:
         return None, "a code lane without a worktree stays here"
     peers = [al for al, h in roster["hosts"].items() if al != me and h.get("ssh") and not h.get("no_claude")]
@@ -1919,6 +2039,8 @@ def cmd_run(args):
         session_note(session_id, a["id"], "lane", project, p["model"])
         if p["provider"] == "abl":
             outcome, result = run_abl_lane(roster, p["model"], prompt, cwd, run_id, session_id, log, o.get("--effort"))
+        elif p["provider"] == "agy":
+            outcome, result = run_agy_lane(roster, p["model"], prompt, cwd, meta, meta_path, log, o.get("--effort"))
         elif p["provider"] == "codex":
             outcome, result = run_codex_lane(roster, a, p["model"], prompt, cwd, run_id, log, o.get("--effort"), o.get("--tier"))
         else:
@@ -1950,6 +2072,8 @@ def cmd_run(args):
                                                          (" · worktree %s (branch lane/%s)" % (cwd, worktree)) if worktree else "",
                                                          " · HAZARD: the file is for John, not the captain" if hazard else "")
         print(head + gate_note)
+        if p["provider"] == "agy" and meta.get("left"):
+            print("antigravity has left: " + meta["left"])
         print(report_of(result, cap=12) if hazard else report_of(result))
         if o.get("--base") and worktree and job_class in REPORT_ONLY and worktree_drop_if_clean(root, worktree, o["--base"]):
             print("worktree %s removed: a report-only lane sent here left nothing in it" % worktree)
@@ -1995,6 +2119,9 @@ def run_resume(roster, ref):
     if m.get("provider") == "codex":
         print("lane %s ran on Codex; its thread cannot be resumed by this tool: fire the task again with cca run" % ref, file=sys.stderr)
         return 2
+    if m.get("provider") == "agy" and not m.get("conversation"):
+        print("lane %s ran on agy and ended before agy named its conversation: fire the task again with cca run" % ref, file=sys.stderr)
+        return 2
     cwd = m.get("cwd") or os.getcwd()
     if not os.path.isdir(cwd):
         print("lane %s: its folder %s is gone" % (ref, cwd), file=sys.stderr)
@@ -2012,14 +2139,17 @@ def run_resume(roster, ref):
         if "account" not in p:
             print("lane %s: no account has room (%s)" % (ref, p["error"]), file=sys.stderr)
             return 3
-        if p.get("provider") == "abl":                # the gateway: no pool account, no wall, its own transcript
-            m.update(account=ABL_ACCOUNT, provider="abl", model=p["model"], status="running", attempt=(m.get("attempt") or 0) + 1, resumed=now())
+        if p.get("provider") in ("abl", "agy"):       # the gateway, the Google login: no pool account, no move at a wall, its own transcript
+            m.update(account=p["account"], provider=p["provider"], model=p["model"], status="running", attempt=(m.get("attempt") or 0) + 1, resumed=now())
             write_json(meta_path, m)
-            session_note(m["session_id"], ABL_ACCOUNT, "lane", m.get("project"), p["model"])
-            outcome, result = run_abl_lane(roster, p["model"], prompt, cwd, run_id, m["session_id"], log, resume=True)
+            session_note(m["session_id"], p["account"], "lane", m.get("project"), p["model"])
+            if p["provider"] == "abl":
+                outcome, result = run_abl_lane(roster, p["model"], prompt, cwd, run_id, m["session_id"], log, resume=True)
+            else:
+                outcome, result = run_agy_lane(roster, p["model"], prompt, cwd, m, meta_path, log, conversation=m["conversation"])
             m.update(status=outcome, ended=now(), result=(result or "")[-20000:])
             write_json(meta_path, m)
-            print("lane %s · %s · %s · resumed · %s · %s" % (m.get("name") or run_id, ABL_ACCOUNT, p["model"], outcome, fmt_dur(now() - started)))
+            print("lane %s · %s · %s · resumed · %s · %s" % (m.get("name") or run_id, p["account"], p["model"], outcome, fmt_dur(now() - started)))
             print(report_of(result, cap=12) if m.get("hazard") else report_of(result))
             lane_end_sweep(roster, m)
             return 0 if outcome == "done" else 1
@@ -4535,6 +4665,10 @@ def selftest_body(args, cleanup):
     check(len(leases_of("b@x")) == 1, "a dead lease is pruned")
     p = pick(r, model="abl")
     check(p.get("provider") == "abl" and p["model"] == ABL and p["account"] == ABL_ACCOUNT, "--model abl goes to the gateway (got %s)" % p)
+    pn, po, px = pick(r, model="neon"), pick(r, model="agy-opus"), pick(r, model="neon", exclude=[AGY_ACCOUNT])
+    check(pn.get("provider") == "agy" and pn["model"] == AGY_NEON and pn["account"] == AGY_ACCOUNT and po.get("provider") == "agy" and po["model"] == AGY_OPUS
+          and "account" not in px and pick(r, job_class="review").get("provider") != "agy" and account(r, AGY_ACCOUNT) is None,
+          "--model neon and agy-opus go to the Google login, which is no pool account; no class goes there; at its wall there is nowhere to move (got %s, %s, %s)" % (pn, po, px))
     sample_update("b@x", {"five": {"used": 10, "resets_at": t + 3600}, "week": {"used": 30, "resets_at": t + 36 * 3600}, "fable_week": {"used": 20, "resets_at": t + 36 * 3600}}, "test")
     check(expiring_fable(r, this_host(r), ("a@x",), t) is None and pick(r, job_class="review", exclude=("a@x",)).get("model") == OPUS,
           "a Fable half 36 hours from its reset is offered to no lane, a review lane included: it runs on Opus (rule 26)")
@@ -5927,6 +6061,42 @@ def selftest_body(args, cleanup):
     got = json.loads(res) if out == "done" else {}
     check(got.get("stdin") == "brief PINEAPPLE-77" and not any("PINEAPPLE" in x for x in got.get("argv", ["PINEAPPLE"])) and not any("go" == x for x in abl_cmd(ABL, "sid")),
           "the brief reaches the child on stdin and never on its argv (got %s %r)" % (out, res[:200]))
+    fagy = os.path.join(tmp, "fake-agy")                # an agy that answers `usage --json` from FAKE_AGY_LEFT and a lane with what it was given
+    with open(fagy, "w") as f:
+        f.write("#!/usr/bin/env python3\nimport json, os, sys\nleft = float(os.environ.get('FAKE_AGY_LEFT', '0.75'))\n"
+                "if sys.argv[1:3] == ['usage', '--json']:\n"
+                "    b = lambda i, f, at: {'id': i, 'remaining_fraction': f, 'reset_time': at}\n"
+                "    print(json.dumps({'command': {'data': {'groups': [{'buckets': [b('gemini-weekly', left, '2099-01-01T00:00:00Z'), b('gemini-5h', left, '2099-01-01T00:00:00Z')]},\n"
+                "                                                    {'buckets': [b('3p-weekly', 1, '1970-01-01T00:00:00Z'), b('3p-5h', 1, '1970-01-01T00:00:00Z')]}]}}}))\n"
+                "    sys.exit(0)\n"
+                "print(json.dumps({'event': 'init', 'conversation_id': 'conv-7'}))\nprint('a line outside the stream')\n"
+                "print(json.dumps({'event': 'result', 'result': {'conversation_id': 'conv-7', 'status': 'SUCCESS' if left else 'ERROR',\n"
+                "                                                'response': json.dumps({'stdin': sys.stdin.read(), 'argv': sys.argv[1:]})}}))\n")
+    os.chmod(fagy, 0o755)
+    real = g["agy_bin"]
+    g["agy_bin"] = lambda: fagy
+    try:
+        ma = {"id": "agy1", "status": "running"}
+        out, res = run_agy_lane(r, AGY_OPUS, "brief PINEAPPLE-78", tmp, ma, os.path.join(RUNS, "agy1.json"), os.path.join(tmp, "agy1.log"))
+        s3p = (read_json(sample_path(AGY_ACCOUNT)) or {}).get("3p_five") or {}
+        os.environ["FAKE_AGY_LEFT"] = "0"
+        wneon, _ = run_agy_lane(r, AGY_NEON, "x", tmp, {"id": "agy2"}, os.path.join(RUNS, "agy2.json"), os.path.join(tmp, "agy2.log"), conversation="conv-7")
+        wopus, _ = run_agy_lane(r, AGY_OPUS, "x", tmp, {"id": "agy3"}, os.path.join(RUNS, "agy3.json"), os.path.join(tmp, "agy3.log"))
+    finally:
+        g["agy_bin"] = real
+        os.environ.pop("FAKE_AGY_LEFT", None)
+    got = json.loads(res) if out == "done" else {}
+    sent, argv = json.loads(got.get("stdin") or "{}"), got.get("argv") or ["PINEAPPLE", "--model", "", "--effort", ""]
+    check(sent.get("event") == "user" and (sent.get("message") or {}).get("content") == "brief PINEAPPLE-78" and not any("PINEAPPLE" in x for x in argv)
+          and argv[argv.index("--model") + 1] == "claude-opus-5-5" and argv[argv.index("--effort") + 1] == "high" and "--dangerously-skip-permissions" in argv and "--conversation" not in argv,
+          "an agy lane: the brief is one stream-json line on stdin and never on argv; the model goes as its family and its level rides --effort (got %s %r)" % (out, res[:200]))
+    check(ma.get("conversation") == "conv-7" and (read_json(os.path.join(RUNS, "agy1.json")) or {}).get("conversation") == "conv-7" and "Gemini 5h 75%" in (ma.get("left") or "")
+          and s3p.get("used") == 0 and s3p.get("resets_at") is None,
+          "an agy lane's record carries its conversation id and what the login had left; a window that has not started has no reset (got %s, %s)" % (ma, s3p))
+    check(wneon == "wall" and wopus == "error", "a failed agy lane is a wall only when its own bucket reads empty: Gemini at 0 walls neon, not agy-opus (got %s, %s)" % (wneon, wopus))
+    Hg = choose_host(load_roster(), "/nowhere", "review", None, model="neon")
+    check("--effort" not in agy_cmd("gemini-4-neon-xhigh", "high") and agy_cmd(AGY_NEON, "high", "c1")[-2:] == ["--conversation", "c1"] and Hg[0] is None and "Google" in Hg[1],
+          "agy: a model named with its level takes no --effort, a resume names the conversation, and the lane stays on this machine")
     sig_meta = os.path.join(RUNS, "sigtest.json")
     write_json(sig_meta, {"id": "sigtest", "status": "running"})
     kid = subprocess.Popen(["sh", "-c", "sleep 30 & wait"], start_new_session=True)
@@ -6419,7 +6589,8 @@ HELP = """cca: many Claude and Codex subscriptions, one pool. RULES.md is the de
   captain list | captain stop <project>
   run --class code|review|design|proof [--worktree NAME] [--model sol|astra|opus|fable|opus48|abl] [--tier ultrafast|flex|priority] [--hazard] [--host H] "task"
                                        a lane on the best pool account, on the machine with the least load that has the
-                                       project (rule 20; --host names one); prints its REPORT (run it in the background)
+                                       project (rule 20; --host names one); prints its REPORT (run it in the background);
+                                       --model neon|carbon|hydrogen|agy-opus|agy-sonnet runs it on agy, the Google login here (rule 27)
   runs [--project P] [--open] [--fleet] [--sweep] | --show <name|id> | --resume <name|id>   the lanes' records (they outlive the captain);
                                        a running row whose process is gone shows as lost, --sweep writes it so; --resume picks a lost lane up
   reading [--host H] [--out PATH] [--no-jscpd]   the fleet reading: crate names in two repos, vendored crates, path deps leaving a repo,
