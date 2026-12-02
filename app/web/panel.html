@@ -423,6 +423,29 @@ function codexItems(d){
   return [{key:'codex-head', html:`<div class="provider-head" data-key="codex-head">OpenAI · Codex homes <span class="codex-capacity">· quota % of each home's own week, never a Claude point · launch, move and fallback held</span></div>`}]
     .concat(rows.map((html,i)=>({key:'codex:'+accounts[i].home, html})));
 }
+function agyItems(d){
+  // the board's Antigravity rows (rule 27): the one Google login's two buckets, each with its week left, its 5-hour
+  // window, its reset and the reading's age, in the accounts' shape. No class goes there: a lane names it.
+  const p=(d.providers||{}).agy;
+  if(!p || !(p.buckets||[]).length) return [];
+  const elapsed=Math.max(0,Date.now()/1000-(d.generated_at||Date.now()/1000));
+  const stale=p.age!=null && p.age+elapsed>(p.reading_max_age??3600);
+  const age=p.age==null ? "no reading" : "read "+fmtAge(p.age+elapsed)+(stale?" · stale":"");
+  const left=w=>w&&Number.isFinite(w.left_percent)?Math.max(0,Math.min(100,w.left_percent)):null;
+  const rows=p.buckets.map(b=>{
+    const wk=b.week||{}, week=left(b.week), five=left(b.five);
+    const reset=week==null ? "" : wk.resets_at==null ? (wk.assumed?"reset passed":"not started") : "resets "+fmtDurShort(wk.resets_at-Date.now()/1000);
+    return `<div class="row codex" data-key="agy:${esc(b.key)}" data-provider="agy">
+      <span class="name"><b data-fact="agy-bucket">agy:${esc(b.key)}</b><span class="prov">Google · ${esc(b.name)}</span></span>
+      ${five==null?"":`<div class="five" data-fact="agy-five">5h<div class="track"><i class="fill-${sevLeft(five)}${(b.five||{}).assumed?' est':''}" style="width:${five}%"></i></div><span class="v ${sevLeft(five)}">${Math.round(five)}%</span></div>`}
+      <span class="pct ${week==null?'none':sevLeft(week)}" data-fact="agy-week">${week==null?"unknown":(wk.assumed?"≈":"")+Math.round(week)+"%"}</span>
+      <div class="track"><i class="fill-${sevLeft(week)}${wk.assumed?' est':''}" style="width:${week==null?0:week}%"></i></div>
+      <div class="meta"><span data-fact="agy-state">week${p.live?" · "+esc(p.live)+" on it":""}</span><span class="r" data-fact="agy-age">${age}</span><span class="r" data-fact="agy-reset">${reset}</span><span class="r"></span><span class="r"></span><span class="r"></span></div>
+    </div>`;
+  });
+  return [{key:'agy-head', html:`<div class="provider-head" data-key="agy-head">Google · Antigravity <span class="codex-capacity">· one login, two buckets, never a Claude point · a lane names it: --model neon, carbon, hydrogen, agy-opus, agy-sonnet</span></div>`}]
+    .concat(rows.map((html,i)=>({key:'agy:'+p.buckets[i].key, html})));
+}
 function codexArticles(d){
   // the detailed home articles (M7 #46's read-only slice: every window, wall, credit, source and age), on the Fleet page
   const accounts=codexAccounts(d);
@@ -642,7 +665,7 @@ function renderBoard(){
   let head=lw.querySelector('.listhead'), list=lw.querySelector('.list');
   if(!head||!list){ lw.innerHTML=`<div class="listhead"></div><div class="list"></div>`; head=lw.querySelector('.listhead'); list=lw.querySelector('.list'); }
   setHTML(head, `<span>Opus left this week, most first</span><span>${d.accounts.some(a=>a.week_rolled||a.stale||isEst(a))?`≈ carried · `:""}[EST] forecast · <span class="have">↺</span> in hand</span>`);
-  patchChildren(list, rows.map((html,i)=>({key:order[i].email, html})).concat(codexItems(d)));
+  patchChildren(list, rows.map((html,i)=>({key:order[i].email, html})).concat(codexItems(d)).concat(agyItems(d)));
 
   // ---- the machine: the peers' sync, one line; red words when a peer is behind or silent (D5) ----
   const peers=(d.peers||[]).map(pr=>{ const bad = pr.synced_age==null || !pr.ok || pr.synced_age>=120;

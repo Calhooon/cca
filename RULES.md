@@ -170,5 +170,5 @@ he reserved for himself.
     class goes there: a lane reaches it only when John names it, as with the gateway (his word,
     2026-12-02: "one google account", "only call it when I declare it"). `--model neon|carbon|hydrogen`
     is Gemini 4; `--model agy-opus|agy-sonnet` is the Claude of the Google plan, a bucket of its own.
-    What is left is `agy usage`, read when one of its lanes ends and by `cca status`. At a wall the
-    lane ends: there is nowhere to move.
+    What is left is `agy usage`, read when one of its lanes ends, by `cca status`, and by the board
+    while it is open. At a wall the lane ends: there is nowhere to move.

@@ -70,8 +70,8 @@ Use it only where that is acceptable.
 - **Antigravity**: `--model neon|carbon|hydrogen` runs a lane on Gemini 4 through `agy`, Google's CLI, and
   `--model agy-opus|agy-sonnet` on the Claude models of the same Google plan, which draw on a bucket of their own.
   It is the one Google login the machine has: no pool account, no rotation, and no class goes there, so a lane names
-  it (rule 27). `--effort` sets the level (`agy_effort` when none is named: high). `cca status` shows both buckets,
-  5-hour and week, from `agy usage`, which spends nothing. A lane there can make an image with agy's `generate_image`
+  it (rule 27). `--effort` sets the level (`agy_effort` when none is named: high). `cca status` and the menu bar board show
+  both buckets, 5-hour and week, from `agy usage`, which spends nothing. A lane there can make an image with agy's `generate_image`
   tool: name the path to save it at. Install: `curl -fsSL https://antigravity.google/cli/install.sh | bash`, then
   `agy` once to sign in.
 

@@ -1148,10 +1148,7 @@ def cmd_status(args):
                 "%s %s%.0f%% of the week%s in %s" % (r["id"], "≈" if r["assumed"] else "", r["week"]["left"],
                                                      (" (Fable %.0f pts)" % r["fable_pts"]) if r.get("fable_pts") else "", fmt_dur(r["week"]["resets_in"])) for r in some))
     if os.path.exists(agy_bin()):           # the Google login has no roster row (rule 27): its own line, read when the figure in hand is past the launch age
-        s = read_json(sample_path(AGY_ACCOUNT)) or {}
-        if t - (s.get("at") or 0) > roster["settings"]["read_age_launch"]:
-            s = agy_read() or s
-        print("\nantigravity (agy; by name only: --model neon|carbon|hydrogen|agy-opus|agy-sonnet): " + agy_left_text(s, t))
+        print("\nantigravity (agy; by name only: --model neon|carbon|hydrogen|agy-opus|agy-sonnet): " + agy_left_text(agy_sample(roster["settings"]["read_age_launch"], t), t))
     print("")
     for d in disks:
         print("disk " + fmt_disk(d))
@@ -1477,6 +1474,30 @@ def agy_left_text(s, t=None):
             return "≈100%"                       # past its reset: full by definition, and marked assumed
         return "%.0f%%%s" % (100.0 - w["used"], (" ↻" + fmt_dur(w["resets_at"] - t)) if w.get("resets_at") else "")
     return "Gemini 5h %s, week %s; Claude 5h %s, week %s; read %s ago" % (cell("five"), cell("week"), cell("3p_five"), cell("3p_week"), fmt_dur(t - s["at"]))
+
+
+def agy_sample(max_age, t=None, timeout=30):
+    """The antigravity sample, read again when it is older than max_age. The look is claimed before it goes out (read_at),
+    so a look that fails, or two looks at once, never make two (rule 10)."""
+    t = t or now()
+    s = read_json(sample_path(AGY_ACCOUNT)) or {}
+    if not os.path.exists(agy_bin()) or t - max(s.get("at") or 0, s.get("read_at") or 0) <= max_age:
+        return s
+    s.update(id=AGY_ACCOUNT, read_at=t)
+    write_json(sample_path(AGY_ACCOUNT), s)
+    return agy_read(timeout) or s
+
+
+def agy_feed(s, t):
+    """The Google login as the panel shows it: each bucket's 5-hour window and week (what is left, the reset), the reading's age, who is on it."""
+    def win(k):
+        w = s.get(k) or {}
+        if w.get("used") is None:
+            return None
+        gone = bool(w.get("resets_at") and w["resets_at"] <= t)       # past its reset: full by definition, and marked assumed
+        return {"left_percent": 100.0 if gone else 100.0 - w["used"], "resets_at": None if gone else w.get("resets_at"), "assumed": gone}
+    return {"buckets": [{"key": key, "name": name, "five": win(pre + "five"), "week": win(pre + "week")} for key, name, pre in (("gemini", "Gemini 4", ""), ("claude", "Claude and GPT", "3p_"))],
+            "age": (t - s["at"]) if s.get("at") else None, "live": len(leases_of(AGY_ACCOUNT)), "reading_max_age": 3600}
 
 
 def run_agy_lane(roster, model, prompt, cwd, meta, meta_path, log, effort=None, conversation=None):
@@ -6079,6 +6100,9 @@ def selftest_body(args, cleanup):
         ma = {"id": "agy1", "status": "running"}
         out, res = run_agy_lane(r, AGY_OPUS, "brief PINEAPPLE-78", tmp, ma, os.path.join(RUNS, "agy1.json"), os.path.join(tmp, "agy1.log"))
         s3p = (read_json(sample_path(AGY_ACCOUNT)) or {}).get("3p_five") or {}
+        os.environ["FAKE_AGY_LEFT"] = "0.5"
+        kept, reread = agy_sample(600)["five"]["used"], agy_sample(-1)["five"]["used"]
+        feed = agy_feed(read_json(sample_path(AGY_ACCOUNT)) or {}, now())
         os.environ["FAKE_AGY_LEFT"] = "0"
         wneon, _ = run_agy_lane(r, AGY_NEON, "x", tmp, {"id": "agy2"}, os.path.join(RUNS, "agy2.json"), os.path.join(tmp, "agy2.log"), conversation="conv-7")
         wopus, _ = run_agy_lane(r, AGY_OPUS, "x", tmp, {"id": "agy3"}, os.path.join(RUNS, "agy3.json"), os.path.join(tmp, "agy3.log"))
@@ -6094,6 +6118,10 @@ def selftest_body(args, cleanup):
           and s3p.get("used") == 0 and s3p.get("resets_at") is None,
           "an agy lane's record carries its conversation id and what the login had left; a window that has not started has no reset (got %s, %s)" % (ma, s3p))
     check(wneon == "wall" and wopus == "error", "a failed agy lane is a wall only when its own bucket reads empty: Gemini at 0 walls neon, not agy-opus (got %s, %s)" % (wneon, wopus))
+    fb = {b["key"]: b for b in feed["buckets"]}
+    check(kept == 25 and reread == 50 and fb["gemini"]["week"]["left_percent"] == 50 and fb["gemini"]["five"]["resets_at"] and feed["age"] is not None
+          and fb["claude"]["five"] == {"left_percent": 100.0, "resets_at": None, "assumed": False},
+          "the antigravity sample is read again only past its age, and the panel's feed carries both buckets from it (got %s, %s, %s)" % (kept, reread, feed))
     Hg = choose_host(load_roster(), "/nowhere", "review", None, model="neon")
     check("--effort" not in agy_cmd("gemini-4-neon-xhigh", "high") and agy_cmd(AGY_NEON, "high", "c1")[-2:] == ["--conversation", "c1"] and Hg[0] is None and "Google" in Hg[1],
           "agy: a model named with its level takes no --effort, a resume names the conversation, and the lane stays on this machine")
@@ -6569,8 +6597,11 @@ def cmd_panel(args):
     peers = [{"host": h, "ok": True, "live": 0, "no_claude": bool(x.get("no_claude")), "accounts": [a["id"].split("@")[0] for a in roster["accounts"] if on_host(a, h) and a.get("provider") == "claude"],
               "synced_age": None, "stale": False, "email": None} for h, x in roster["hosts"].items() if h != this_host(roster)]
     best = routes["opus"]
+    agy = {}                                    # the Google login (rule 27): its two buckets from the sample, read like the board (an hour) and only while it is open
+    if os.path.exists(agy_bin()):
+        agy = {"agy": agy_feed(agy_sample(roster["settings"].get("read_age_board", 3600) if "--read" in args else float("inf"), t, timeout=10), t)}
     out = {"generated_at": t, "host": this_host(roster), "accounts": accounts, "fleet": fleet, "fleet_mode": "pool", "runs": runs, "sessions": sessions_out,
-           "providers": {"codex": {"accounts": codex, "reading_max_age": 3600}}, "captains": [c for c in captains if c], "peers": peers,
+           "providers": dict({"codex": {"accounts": codex, "reading_max_age": 3600}}, **agy), "captains": [c for c in captains if c], "peers": peers,
            "pick": {"email": best.get("account"), "reason": best.get("reason"), "viable": best.get("available")}, "picks": [], "routes": routes, "alerts": [],
            "moves": [], "parked": [], "folders": [], "analytics": an, "disks": [machine_disk(roster)] + fleet_disks(roster), "default_model": OPUS, "total": len(accounts), "live_turns": [], "code": None, "plan": None}
     print(json.dumps(out, default=str))
